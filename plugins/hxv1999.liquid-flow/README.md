@@ -17,4 +17,4 @@
 - `ld_tap`（十字五点取样）改编自上游的 `tap5`
 - `ld_round_normal`（圆角矩形法线）改编自上游的 `rounded_normal`
 
-其余着色器逻辑、`cover.png` 封面与 `plugin.json` 配置由本插件作者独立编写。本插件整体采用 MIT 许可，见 [LICENSE](LICENSE)；上游来源与作者署名在 LICENSE 末尾一并保留。
+其余着色器逻辑、`cover.png` 封面与 `plugin.json` 配置由本插件作者独立编写。本插件整体采用 MIT 许可，见 [LICENSE](LICENSE)；该文件同时保留了上游 PR #235 原始分支的 MIT 版权声明（`Copyright (c) 2026 小唐的Token and Daozai contributors`）与本插件作者的版权声明，上游来源与作者署名一并附在末尾。

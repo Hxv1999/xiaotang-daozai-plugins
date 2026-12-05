@@ -1,5 +1,6 @@
 MIT License
 
+Copyright (c) 2026 小唐的Token and Daozai contributors
 Copyright (c) 2026 少年如故
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -29,5 +30,8 @@ SOFTWARE.
 - ld_tap（十字五点取样）改编自 tap5
 - ld_round_normal（圆角矩形法线）改编自 rounded_normal
 
-上游源码未附带独立许可文件；本改编版按 MIT 许可发布，并在此保留上游来源
-与作者署名。其余着色器逻辑、封面图与配置由本插件作者独立编写。
+插件目录无独立许可，原始来源采用 MIT：上游 PR #235 原始分支的 LICENSE 为
+MIT 许可，版权声明是「Copyright (c) 2026 小唐的Token and Daozai contributors」，
+已在上方一并保留。本改编版同样按 MIT 许可发布，并在此保留上游来源与作者署名。
+其余着色器逻辑、封面图与配置由本插件作者独立编写，版权归
+「Copyright (c) 2026 少年如故」。
