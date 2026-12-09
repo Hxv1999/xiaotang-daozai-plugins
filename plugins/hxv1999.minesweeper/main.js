@@ -905,6 +905,22 @@ function minesFor(seed, st, first) {
     return placeMines(seed + first * 7919, first, st.mineCount);
 }
 
+// 收局后开新局：重置 + 按这一格重算雷 + 立刻挖开。
+// 雷必须按新首点重算——照旧图挖的话，点的那格可能就是雷，一点又炸。
+function freshAt(st, i) {
+    if (st.state === "win") {
+        st.seed = (st.seed + 7919) % 2147483647;
+        st.round = st.round + 1;
+    }
+    resetBoard(st, false);
+    st.state = "play";
+    st.t0 = st.now;
+    st.first = i;
+    st.mines = minesFor(st.seed, st, i);
+    st.boom = -1;
+    dig(st, i);
+}
+
 function apply(st, id) {
     if (id === "level") {
         // 换难度等于换张图：盘面清空，雷数跟着换，最好成绩也换成那一档的
@@ -935,21 +951,23 @@ function apply(st, id) {
         resetBoard(st, false);
         return;
     }
+    if (id === "replay") {
+        // 收局浮层的卡片盖住了棋盘中间那片已翻开的数字格，点上去落在卡片上，
+        // 不会穿透到下面的格子。给卡片自己一个点击区，点它就按原首点开新局。
+        if (st.state === "win" || st.state === "lose") {
+            freshAt(st, st.first >= 0 ? st.first : Math.floor(total / 2));
+        }
+        return;
+    }
     if (id.charAt(0) !== "k") return;
 
     var i = toInt(id.slice(1), -1);
     if (i < 0 || i >= N * N) return;
 
-    // 收局之后点格子不能没反应——那看着就像插件坏了。
-    // 踩雷了就着这格重开（同一张图），通关了就换一局。
-    if (st.state === "lose") {
-        resetBoard(st, true);
-        return;
-    }
-    if (st.state === "win") {
-        st.seed = (st.seed + 7919) % 2147483647;
-        st.round = st.round + 1;
-        resetBoard(st, false);
+    // 收局之后点格子不能只是"空点"一下把浮层收掉——那看着像没反应。
+    // 直接拿这一格当新局首点：重置 + 布雷 + 挖开，一下到位。
+    if (st.state === "lose" || st.state === "win") {
+        freshAt(st, i);
         return;
     }
 
@@ -1211,7 +1229,7 @@ function toCanvas(st) {
         var cardX = (W - cardW) / 2, cardY = (H - cardH) / 2;
 
         nodes.push({ rect: [cardX, cardY, cardW, cardH], r: 14, fill: C.pop,
-            stroke: C.popEdge, width: 1 });
+            stroke: C.popEdge, width: 1, hit: { action: "replay" } });
         nodes.push({ rect: [W / 2 - 12, cardY + 30, 24, 2.4], r: 1.2,
             fill: won ? C.good : C.danger, opacity: 0.85 });
 
@@ -1286,9 +1304,9 @@ function refresh(input) {
 
     var summary;
     if (st.state === "win") {
-        summary = levelName(st.level) + " · 完成 " + clock(st.t1 - st.t0) + "，点格子换一局";
+        summary = levelName(st.level) + " · 完成 " + clock(st.t1 - st.t0) + "，点格子直接开新局";
     } else if (st.state === "lose") {
-        summary = levelName(st.level) + " · 踩雷了，点格子重开";
+        summary = levelName(st.level) + " · 踩雷了，点格子直接开局";
     } else if (st.state === "idle") {
         summary = levelName(st.level) + " · " + st.mineCount + " 个雷";
     } else {
