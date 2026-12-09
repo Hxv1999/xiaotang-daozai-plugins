@@ -940,16 +940,21 @@ function apply(st, id) {
     var i = toInt(id.slice(1), -1);
     if (i < 0 || i >= N * N) return;
 
-    // 收局之后点格子不能没反应——那看着就像插件坏了。
-    // 踩雷了就着这格重开（同一张图），通关了就换一局。
-    if (st.state === "lose") {
-        resetBoard(st, true);
-        return;
-    }
-    if (st.state === "win") {
-        st.seed = (st.seed + 7919) % 2147483647;
-        st.round = st.round + 1;
+    // 收局之后点格子不能只是"空点"一下把浮层收掉——那看着像没反应。
+    // 直接拿这一格当新局首点：重置 + 布雷 + 挖开，一下到位。
+    // 雷必须按新首点重算：照旧图挖的话，点的那格可能就是雷，一点又炸。
+    if (st.state === "lose" || st.state === "win") {
+        if (st.state === "win") {
+            st.seed = (st.seed + 7919) % 2147483647;
+            st.round = st.round + 1;
+        }
         resetBoard(st, false);
+        st.state = "play";
+        st.t0 = st.now;
+        st.first = i;
+        st.mines = minesFor(st.seed, st, i);
+        st.boom = -1;
+        dig(st, i);
         return;
     }
 
@@ -1286,9 +1291,9 @@ function refresh(input) {
 
     var summary;
     if (st.state === "win") {
-        summary = levelName(st.level) + " · 完成 " + clock(st.t1 - st.t0) + "，点格子换一局";
+        summary = levelName(st.level) + " · 完成 " + clock(st.t1 - st.t0) + "，点格子直接开新局";
     } else if (st.state === "lose") {
-        summary = levelName(st.level) + " · 踩雷了，点格子重开";
+        summary = levelName(st.level) + " · 踩雷了，点格子直接开局";
     } else if (st.state === "idle") {
         summary = levelName(st.level) + " · " + st.mineCount + " 个雷";
     } else {
