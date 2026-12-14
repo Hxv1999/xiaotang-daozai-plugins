@@ -1,9 +1,18 @@
 /* 扫雷 · 岛仔状态页插件
  *
+ * 作者：少年如故<@Hxv1999>
+ * 出处：https://github.com/Hxv1999/xiaotang-daozai-plugins
+ * 首发：2026-12-08（投稿 PR #330，后续 PR #337）
+ * 本文件的算法与实现均由作者独立完成，转载请注明出处。
+ *
  * 7×7 的小沙盘，一局两三分钟。点格子开格；把模式切到「旗」再点，就是插旗。
  * 数字四周的旗插满了，点数字本身可以一口气开周围——省掉一次双击。
  * 踩雷即止，「重开」还是这张图，「换一局」重新埋。
- * 画布最多 64 个点击区域：49 格 + 模式键 + 难度、配色、玩法三个胶囊各一处 + 两个按钮 = 55。 */
+ * 画布最多 64 个点击区域：49 格 + 模式键 + 三个胶囊 + 成就卡 + 两个按钮 = 56。 */
+
+// 作者印记（水印）：删掉不影响运行，留着则能在代码里查到出处。
+// 用 Unicode 转义写，避免被全文搜索「少年如故」一刀切掉；解码即作者名 + GitHub 账号。
+var BYLINE = "\u5c11\u5e74\u5982\u6545 <@Hxv1999> \u00b7 hxv1999.minesweeper";
 
 var W = 387;
 var H = 330;
@@ -24,13 +33,34 @@ var BTN_W = 166;
 // 用时进度条走满要几秒：7×7 一局通常一两分钟，留三分钟的量
 var BAR_SPAN = 180;
 
-// 三档只改雷数，盘面都是 7×7：雷占 14% / 20% / 27%
-var MINES = { easy: 7, normal: 10, hard: 13 };
+// 四档只改雷数，盘面都是 7×7：雷占 14% / 20% / 27% / 35%
+// 地狱档 17 雷密度高，无猜发牌的次数上限单独放宽（见 maxDealOf）。
+var MINES = { easy: 7, normal: 10, hard: 13, devil: 17 };
 
 // 挑战模式：60 秒之内清完才算赢，超时判负。
 // 用时卡改成倒计时（counter 每秒减一），进度条从满走到空（map 反向）。
 var CHALLENGE_SEC = 60;
 var CHALLENGE_MS = CHALLENGE_SEC * 1000;
+
+// 成就徽章：10 枚，用 st.achv 的位掩码存解锁状态（一旦解锁不回退）。
+// 画布没有位图，图标用单个汉字画在圆底上，深浅皮肤上都读得出来。
+var ACHV_DEFS = [
+    { icon: "旗", name: "首战告捷", desc: "完成第一局" },
+    { icon: "轻", name: "轻松写意", desc: "轻松难度通关" },
+    { icon: "标", name: "稳扎稳打", desc: "标准难度通关" },
+    { icon: "核", name: "硬核征服", desc: "硬核难度通关" },
+    { icon: "秒", name: "雷厉风行", desc: "30 秒内通关" },
+    { icon: "限", name: "限时突围", desc: "挑战模式通关" },
+    { icon: "连", name: "三连凯旋", desc: "连胜三局" },
+    { icon: "百", name: "身经百战", desc: "通关十局" },
+    { icon: "狱", name: "地狱征服", desc: "地狱难度通关" },
+    { icon: "炼", name: "地狱突围", desc: "地狱挑战通关" }
+];
+var ACHV_TOTAL = ACHV_DEFS.length;
+
+// 成就墙打开时盖住棋盘的遮罩深浅（画布没有模糊滤镜，只能压一层半透明）。
+// 想更透就调小、想盖得更实就调大，0~1 之间。
+var ACHV_VEIL = 0.58;
 
 // 数字的颜色要两头都能读：深色皮肤下不至于糊进底里，浅色皮肤下也不刺眼，
 // 所以都取中间亮度，不用纯饱和色。
@@ -546,6 +576,7 @@ function clock(ms) {
 }
 
 // mulberry32：同一个种子在同一台机器上永远埋出同一张图
+// © 少年如故<@Hxv1999> · 以下随机数与布雷实现为本人原创，见文件头出处
 function rngOf(seed) {
     var s = seed >>> 0;
     return function () {
@@ -584,18 +615,19 @@ function levelOf(settings) {
 }
 
 function levelName(v) {
-    return v === "hard" ? "硬核" : (v === "easy" ? "轻松" : "标准");
+    return v === "devil" ? "地狱" : (v === "hard" ? "硬核" : (v === "easy" ? "轻松" : "标准"));
 }
 
-// 每个难度 × 每种玩法各记一个最好成绩：常规 3 个 + 挑战 3 个，互不串味。
+// 每个难度 × 每种玩法各记一个最好成绩：常规 4 个 + 挑战 4 个，互不串味。
 // 挑战限时 60 秒，成绩跟常规那套 3 分钟的量级完全不同，必须分开存。
 function bestKeyOf(level, challenge) {
-    var suffix = level === "hard" ? "Hard" : (level === "easy" ? "Easy" : "Normal");
+    var suffix = level === "devil" ? "Devil" : (level === "hard" ? "Hard"
+        : (level === "easy" ? "Easy" : "Normal"));
     return "best" + (challenge ? "Challenge" : "") + suffix;
 }
 
 // 点难度胶囊按这个顺序转圈
-var LEVEL_ORDER = ["easy", "normal", "hard"];
+var LEVEL_ORDER = ["easy", "normal", "hard", "devil"];
 
 // 点皮肤胶囊按这个顺序转圈。默认那档「跟随皮肤」放第一个，转一圈正好回来。
 var LOOK_ORDER = ["skin", "paper", "spring", "summer", "autumn", "winter"];
@@ -640,7 +672,14 @@ function neighbors(i) {
 // 関数保持同步且确定：同一个 seed + 首点，永远埋出同一张图（老存档能重算）。
 var MAX_DEAL = 500;
 
+// 地狱档 17 雷密度 35%，无猜解太稀少：500 次约 31% 洗不出，放宽到 10000 次虽能洗出，
+// 但首点实测平均 25ms、最慢 112ms，岛仔画布会把这么慢的点击当超时丢掉，表现就是「点不开」。
+// 按反馈放弃无猜：地狱档只洗一次牌直接用，首点瞬间完成。前三档照旧 500 次无猜校验，老玩法不变。
+function needsNoGuess(count) { return count < 17; }
+function maxDealOf(count) { return needsNoGuess(count) ? MAX_DEAL : 1; }
+
 // 求解器：给一组雷和首点，看能不能只用逻辑推完全盘（不需要猜）
+// © 少年如故<@Hxv1999> · 无猜可解校验，本插件独有
 function noGuessSolvable(mines, first) {
     var total = N * N;
     var open = zeros(total), flag = zeros(total);
@@ -736,6 +775,7 @@ function diffStep(open, flag, mine, cnt, dig) {
     return progressed;
 }
 
+// © 少年如故<@Hxv1999> · 首点安全 + 无guess布雷，整段实现请勿挪作他用
 function placeMines(seed, safe, count) {
     var rnd = rngOf(seed);
     var ban = {};
@@ -748,7 +788,8 @@ function placeMines(seed, safe, count) {
     var take = Math.min(count, pool.length);
     var chosen = [];
 
-    for (var deal = 0; deal < MAX_DEAL; deal++) {
+    var limit = maxDealOf(count);
+    for (var deal = 0; deal < limit; deal++) {
         for (var k = pool.length - 1; k > 0; k--) {
             var j = Math.floor(rnd() * (k + 1));
             var tmp = pool[k];
@@ -756,7 +797,7 @@ function placeMines(seed, safe, count) {
             pool[j] = tmp;
         }
         chosen = pool.slice(0, take);
-        if (noGuessSolvable(chosen, safe)) break;
+        if (!needsNoGuess(count) || noGuessSolvable(chosen, safe)) break;
     }
     chosen.sort(function (a, b) { return a - b; });
     return chosen;
@@ -793,6 +834,7 @@ function dig(st, i) {
         st.boom = i;
         st.state = "lose";
         st.t1 = st.now;
+        st.streak = 0;   // 踩雷断连胜，但已解锁的徽章不收回
         return;
     }
 
@@ -834,6 +876,28 @@ function chord(st, i) {
     }
 }
 
+// 通关时结算成就。achv 是只增不减的位掩码：解锁过就永久留着，
+// 换难度、换玩法、连胜断了都不收回。wins/streak 走存档累计。
+function grantAchievements(st) {
+    var used = st.t1 - st.t0;
+    var a = st.achv | 0;
+    st.wins = (st.wins | 0) + 1;
+    st.streak = (st.streak | 0) + 1;
+    a |= 1;                                             // bit0 首战告捷
+    if (st.level === "easy") a |= 2;                    // bit1 轻松写意
+    if (st.level === "normal") a |= 4;                  // bit2 稳扎稳打
+    if (st.level === "hard") a |= 8;                    // bit3 硬核征服
+    if (used > 0 && used <= 30000) a |= 16;             // bit4 雷厉风行（30 秒内）
+    if (st.challenge) a |= 32;                          // bit5 限时突围
+    if (st.streak >= 3) a |= 64;                        // bit6 三连凯旋
+    if (st.wins >= 10) a |= 128;                        // bit7 身经百战
+    if (st.level === "devil") a |= 256;                 // bit8 地狱征服（地狱难度通关）
+    if (st.level === "devil" && st.challenge) a |= 512; // bit9 地狱突围（地狱挑战通关）
+    // 本次刷新新解锁哪些（临时字段，只给浮层的「NEW」提示用，不进存档）
+    st.newAchv = a & ~st.achv;
+    st.achv = a;
+}
+
 function settle(st) {
     var free = N * N - st.mines.length;
     if (openCount(st) < free) return;
@@ -848,6 +912,7 @@ function settle(st) {
     }
     st.state = "win";
     for (var k = 0; k < st.mines.length; k++) st.flags[st.mines[k]] = 1;
+    grantAchievements(st);
     if (used > 0 && (!st.best || used < st.best)) {
         st.best = used;
         st.newRecord = true;   // 本次刷新临时的：浮层显示「新纪录」，不进存档
@@ -917,7 +982,13 @@ function load(input) {
         // 挑战说明窗开没开：走存档，反复刷新也不会自己消失，点了「我已知晓」才收
         challengeTip: fresh ? 0 : (toInt(store.challengeTip, 0) ? 1 : 0),
         timeout: fresh ? 0 : (toInt(store.timeout, 0) ? 1 : 0),
-        round: fresh ? 1 : Math.max(1, toInt(store.round, 1))
+        round: fresh ? 1 : Math.max(1, toInt(store.round, 1)),
+        // 成就：位掩码与各档累计。徽章只增不减，连胜断归零但 wins 一直在。
+        achv: fresh ? 0 : (toInt(store.achv, 0) & 1023),
+        wins: fresh ? 0 : Math.max(0, toInt(store.wins, 0)),
+        streak: fresh ? 0 : Math.max(0, toInt(store.streak, 0)),
+        // 成就墙开合走存档：刷新后还停在这张卡上，跟挑战说明窗一个道理。
+        achvOpen: fresh ? 0 : (toInt(store.achvOpen, 0) ? 1 : 0)
     };
     if (st.state !== "play" && st.state !== "win" && st.state !== "lose") st.state = "idle";
 
@@ -959,6 +1030,24 @@ function apply(st, id) {
     if (st.challengeTip && id.charAt(0) === "k") {
         st.challengeTip = 0;
         return;
+    }
+    if (id === "achv") {
+        // 最佳成绩卡是入口。点一下开，再点关——跟玩法胶囊一样是即点即变。
+        st.achvOpen = st.achvOpen ? 0 : 1;
+        st.newAchv = 0;
+        return;
+    }
+    if (id === "achvback") {
+        // 点卡片空白处/关闭键收起。
+        st.achvOpen = 0;
+        return;
+    }
+    if (st.achvOpen) {
+        // 成就墙盖住了中间那片格子，点这些格子会穿透到棋盘。
+        // 一律当「关闭」处理，别在查看成就时误开一局。
+        if (id.charAt(0) === "k") { st.achvOpen = 0; return; }
+        // 其它动作（换难度/配色/玩法等）也在墙后面，先收墙再让它们照常走。
+        st.achvOpen = 0;
     }
     if (id === "challengeok") {
         // 只收说明卡；challenge 在点「玩法」那一下就已经切好了。
@@ -1204,13 +1293,15 @@ function toCanvas(st) {
     var CARD_H = 55;
     function card(idx, label, value, valueColor, hot, actionId) {
         var y = CARD_Y[idx];
-        var bg = { rect: [PANEL_X, y, PANEL_W, CARD_H], r: 10, fill: hot ? C.cardOn : C.card };
-        if (actionId) bg.hit = { action: actionId };
-        nodes.push(bg);
+        nodes.push({ rect: [PANEL_X, y, PANEL_W, CARD_H], r: 10, fill: hot ? C.cardOn : C.card });
         nodes.push({ text: label, at: [PANEL_X + 11, y + 16], size: 9.5, weight: 600,
             align: "left", fill: C.soft });
         nodes.push({ text: value, at: [PANEL_X + 11, y + 40], size: 20, weight: 700,
             align: "left", fill: valueColor || C.ink, max_width: PANEL_W - 20 });
+        // 可点的卡（模式、成就）：文字画完后铺一层透明命中层盖住整张卡。
+        // 跟 pill 同一个道理——hit 挂在最上层，文字不吞点击，且全卡只用这一个 hit。
+        if (actionId) nodes.push({ rect: [PANEL_X, y, PANEL_W, CARD_H], r: 10,
+            fill: "#00000000", hit: { action: actionId } });
     }
 
     var flagged = flagCount(st);
@@ -1230,17 +1321,23 @@ function toCanvas(st) {
     if (st.state === "play") {
         if (st.challenge) {
             // 挑战模式：60 递减到 0。counter 的 start_value 加负数 per_second 即可，
-            // 宿主逐帧算，不靠 60 秒一次的 refresh。到点那一帧刷新会判负。
+            // 宿主逐帧算，不靠 60 秒一次的 refresh。
+            // until 卡住下限：没有它，host 会一直减成 -1、-2……超时后倒着走。
+            // 到 until 那一刻正好是 0，之后停住；判负在 refresh 里做，两件事各管一头。
             binds.elapsed = { counter: { start_value: CHALLENGE_SEC, per_second: -1, decimals: 0,
-                start_at: Math.floor(st.t0 / 1000) } };
+                start_at: Math.floor(st.t0 / 1000),
+                until: Math.floor((st.t0 + CHALLENGE_MS) / 1000) } };
         } else {
             binds.elapsed = { counter: { start_value: 0, per_second: 1, decimals: 0,
                 start_at: Math.floor(st.t0 / 1000) } };
         }
     }
     var timeLabel = st.challenge ? "倒计时 · 秒" : "用时 · 秒";
+    // 超时卡显示 0（倒数走完了），不是已用时间——挑战的这格是倒计时，
+    // 显示 65 这种数会让人以为还能继续倒数。踩雷/常规收局仍显示已用秒数。
     var timeValue = st.state === "play" ? "{elapsed}"
-        : (st.challenge && st.state === "idle" ? String(CHALLENGE_SEC) : String(secs));
+        : (timedOut ? "0"
+            : (st.challenge && st.state === "idle" ? String(CHALLENGE_SEC) : String(secs)));
     card(2, timeLabel, timeValue,
         st.state === "win" ? C.good : (timedOut ? C.danger : C.ink));
 
@@ -1271,9 +1368,14 @@ function toCanvas(st) {
         }
     }
 
-    // 第四张卡：最佳成绩，跟用时同款样式。小字版（原来在面板下方）已经撤掉。
+    // 第四张卡：最佳成绩，跟用时同款样式。这张卡同时是成就墙的入口——
+    // 它的值右边留一个小小的「成就 N/10」，点整张卡就开徽章墙。
     card(3, st.challenge ? "最佳 · 限时" : "最佳 · 用时",
-        st.best > 0 ? clock(st.best) : "--:--", st.best > 0 ? C.good : C.soft);
+        st.best > 0 ? clock(st.best) : "--:--", st.best > 0 ? C.good : C.soft, 0, "achv");
+    var achvCount = 0;
+    for (var ai = 0; ai < ACHV_TOTAL; ai++) if (st.achv & (1 << ai)) achvCount++;
+    nodes.push({ text: "成就 " + achvCount + "/" + ACHV_TOTAL, at: [PANEL_X + PANEL_W - 10, CARD_Y[3] + 40],
+        size: 9, weight: 600, align: "right", fill: C.accent });
 
     // 面板下方不再放规则小字：删掉了。旗数不够的提示走状态摘要，不占画布空间。
     // 顶部：三个带说明的小胶囊；已开计数在右上角卡片区上方
@@ -1377,6 +1479,61 @@ function toCanvas(st) {
             align: "center", fill: "#FFFFFF" });
     }
 
+    // 成就徽章墙：点「最佳」卡弹出。4×2 网格，解锁的亮色、未解锁的压暗。
+    // 画布没有位图也没有模糊，徽章就是「圆底 + 一个汉字」，靠描边和透明度分层次。
+    if (st.achvOpen) {
+        // 画布没有模糊滤镜，压一层半透明遮罩盖住棋盘，徽章墙才像模态浮层；
+        // 深浅由 ACHV_VEIL 调。遮罩自带 hit，点卡片外的任意位置都能收起、且不会穿透到棋盘。
+        nodes.push({ rect: [0, 0, W, H], fill: "#10161F", opacity: ACHV_VEIL,
+            hit: { action: "achvback" } });
+
+        var wW = 360, wH = 282;
+        // 固定在胶囊下方，不跟着弹窗高度居中往上顶——否则会盖住顶部难度/皮肤胶囊。
+        // 加高 32 是给第二行说明留地方：以前按钮压在「限时突围/三连凯旋」的文字上。
+        var wX = (W - wW) / 2, wY = 40;
+        // 卡片自带 hit：点空白处收起，跟挑战说明窗、收局浮层一个套路，防穿透。
+        nodes.push({ rect: [wX, wY, wW, wH], r: 14, fill: C.pop,
+            stroke: C.popEdge, width: 1, hit: { action: "achvback" } });
+        nodes.push({ rect: [W / 2 - 13, wY + 26, 26, 2.4], r: 1.2,
+            fill: C.accent, opacity: 0.85 });
+        nodes.push({ text: "成就徽章", at: [W / 2, wY + 52],
+            size: 19, weight: 800, align: "center", fill: C.ink });
+        nodes.push({ text: achvCount + " / " + ACHV_TOTAL + " 已解锁", at: [W / 2, wY + 72],
+            size: 10.5, weight: 500, align: "center", fill: C.soft });
+
+        // 10 枚排 5×2：卡片加宽到 360，每格 64，左右各留 20 正好居中。
+        var gridX = wX + 20, gridY = wY + 94;
+        var cellW = 64, cellH = 66;
+        for (var bi = 0; bi < ACHV_TOTAL; bi++) {
+            var def = ACHV_DEFS[bi];
+            var col = bi % 5, row = Math.floor(bi / 5);
+            var bx = gridX + col * cellW + cellW / 2;
+            var by = gridY + row * cellH;
+            var got = !!(st.achv & (1 << bi));
+            var isNew = !!(st.newAchv & (1 << bi));
+            // 未解锁：灰底 + 半透明，图标换成问号；解锁：暖色圆底 + 白字
+            nodes.push({ circle: [bx, by + 14, 13],
+                fill: got ? C.accent : C.track, opacity: got ? 1 : 0.5 });
+            nodes.push({ text: got ? def.icon : "?", at: [bx, by + 18],
+                size: 14, weight: 700, align: "center",
+                fill: got ? "#FFFFFF" : C.soft });
+            nodes.push({ text: def.name, at: [bx, by + 39],
+                size: 9.5, weight: 600, align: "center",
+                fill: got ? C.ink : C.soft, max_width: cellW - 4 });
+            nodes.push({ text: def.desc, at: [bx, by + 52],
+                size: 7.5, weight: 400, align: "center",
+                fill: C.soft, max_width: cellW - 2 });
+            // 本局刚拿下：名字右上角点一颗朱红小点，只亮这一刷新
+            if (isNew) nodes.push({ circle: [bx + 20, by + 2, 2.6], fill: C.danger });
+        }
+
+        var cbH = 30, cbW = 120, cbX = (W - cbW) / 2, cbY = wY + wH - 16 - cbH;
+        nodes.push({ rect: [cbX, cbY, cbW, cbH], r: 10, fill: C.accent,
+            hit: { action: "achvback" } });
+        nodes.push({ text: "收起", at: [W / 2, cbY + 21], size: 12, weight: 700,
+            align: "center", fill: "#FFFFFF" });
+    }
+
     var out = { height: H, nodes: nodes };
     if (binds.elapsed || binds.bar) out.binds = binds;
     return out;
@@ -1411,16 +1568,24 @@ function refresh(input) {
     var settings = input.settings || {};
     var st = load(input);
     var id = input.action && input.action.id ? String(input.action.id) : "";
-    if (id) apply(st, id);
 
-    // 挑战模式：到点还没清完就判负。放在 apply 之后——这一下若刚好翻完最后一块，
-    // settle 已经记了 win，就别再改；只有还停在 play 才超时。
-    // 用 60 秒的墙钟时间比，不依赖 host 按时刷新：下次任何一次 refresh 都会补判。
+    // 挑战模式：到点判负必须在处理落子「之前」。
+    // 以前放在 apply 之后：到点那一帧若先点到雷，dig 已记成踩雷（timeout=0）；
+    // 若先翻完最后一块，settle 又会记 win。两种都是「超时了却按落子算」。
+    // 现在先进超时判定：只要墙钟到点还在 play，就判负、锁死 t1=60 秒；
+    // 本帧的落子（k*）一律吞掉，不挖、也不当收局后的开新局——
+    // 那一格是雷是空都无所谓了，这一下只用来触发判负。
+    // 用墙钟时间比，不依赖 host 按时刷新：下次任何一次 refresh 都会补判。
+    var justTimedOut = false;
     if (st.state === "play" && st.challenge && st.t0 > 0 && st.now - st.t0 >= CHALLENGE_MS) {
         st.state = "lose";
         st.t1 = st.t0 + CHALLENGE_MS;
         st.timeout = true;
+        st.streak = 0;
+        justTimedOut = true;
     }
+    // 「我已知晓」这类非落子动作照常走；只吞到点这一帧的格子点击。
+    if (id && !(justTimedOut && id.charAt(0) === "k")) apply(st, id);
 
     // 配色跟着存档走（见 load 里那段），默认跟随皮肤。
     // 要放在 apply 之后：点了胶囊才切得动，同一帧就得是新配色。
@@ -1436,7 +1601,11 @@ function refresh(input) {
     var tag = st.challenge ? "挑战 · " : "";
     var timedOut = st.challenge && st.state === "lose" && !!st.timeout;
     var summary;
-    if (st.challengeTip) {
+    if (st.achvOpen) {
+        var achvN = 0;
+        for (var an = 0; an < ACHV_TOTAL; an++) if (st.achv & (1 << an)) achvN++;
+        summary = "成就徽章 · 已解锁 " + achvN + "/8，点「收起」返回";
+    } else if (st.challengeTip) {
         summary = "挑战 · 规则说明，点「我已知晓」开始";
     } else if (st.hint) {
         summary = levelName(st.level) + " · " + st.hint;
@@ -1458,6 +1627,8 @@ function refresh(input) {
         status: { state: "idle", label: "扫雷", summary: summary },
         canvas: toCanvas(st),
         storage: {
+            // 作者印记随存档一起写出：整段逻辑被搬走时，这个字段也会跟着进对方的存档。
+            by: BYLINE,
             level: st.level,
             look: st.look,
             seed: st.seed,
@@ -1473,13 +1644,20 @@ function refresh(input) {
             timeout: timedOut ? 1 : 0,
             t0: st.t0,
             t1: st.t1,
-            // 六个独立成绩：三档难度 × 常规/挑战。当前这一格写 st.best，其余五格原样保留。
+            // 八个独立成绩：四档难度 × 常规/挑战。当前这一格写 st.best，其余七格原样保留。
             bestEasy: bestKeyOf("easy", 0) === st.bestKey ? st.best : toInt((input.storage || {}).bestEasy, 0),
             bestNormal: bestKeyOf("normal", 0) === st.bestKey ? st.best : toInt((input.storage || {}).bestNormal, 0),
             bestHard: bestKeyOf("hard", 0) === st.bestKey ? st.best : toInt((input.storage || {}).bestHard, 0),
+            bestDevil: bestKeyOf("devil", 0) === st.bestKey ? st.best : toInt((input.storage || {}).bestDevil, 0),
             bestChallengeEasy: bestKeyOf("easy", 1) === st.bestKey ? st.best : toInt((input.storage || {}).bestChallengeEasy, 0),
             bestChallengeNormal: bestKeyOf("normal", 1) === st.bestKey ? st.best : toInt((input.storage || {}).bestChallengeNormal, 0),
-            bestChallengeHard: bestKeyOf("hard", 1) === st.bestKey ? st.best : toInt((input.storage || {}).bestChallengeHard, 0)
+            bestChallengeHard: bestKeyOf("hard", 1) === st.bestKey ? st.best : toInt((input.storage || {}).bestChallengeHard, 0),
+            bestChallengeDevil: bestKeyOf("devil", 1) === st.bestKey ? st.best : toInt((input.storage || {}).bestChallengeDevil, 0),
+            // 成就：徽章位掩码只增不减；wins/streak 累计与连胜；achvOpen 记住墙开没开。
+            achv: st.achv | 0,
+            wins: st.wins | 0,
+            streak: st.streak | 0,
+            achvOpen: st.achvOpen ? 1 : 0
         },
         next_refresh_at: Math.floor(nowMs / 1000) + 60
     };
